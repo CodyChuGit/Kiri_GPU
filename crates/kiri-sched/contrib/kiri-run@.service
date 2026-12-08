@@ -23,7 +23,10 @@
 # game session, started through the Kiri socket) labels those containers
 # `dev.kiri.sched.parent: <stack>`; they get its lease on its cards only.
 # Compose does not know them, so every stop of this unit removes them too,
-# before the scheduler checks that the cards are free.
+# before the scheduler checks that the cards are free. The same helper also
+# removes containers started by hand under this runtime's lease (label
+# `dev.kiri.sched.runtime: <stack>`), which would otherwise keep VRAM and make
+# the empty-card check fault.
 [Unit]
 Description=Kiri stack %i (run by kiri-sched)
 Requires=kiri.service

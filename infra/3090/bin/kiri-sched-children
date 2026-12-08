@@ -4,6 +4,14 @@
 # every stop: Compose does not know them, and they hold the runtime's cards
 # until they are gone. Usage: kiri-sched-children <stack>
 #
+# Also removed: containers started by hand under this runtime's lease, which
+# carry dev.kiri.sched.runtime=<stack> (benchmarks, ad-hoc jobs: the lease
+# check accepts that label). Compose does not know them either, and if they
+# outlive the lease they keep VRAM, so the scheduler's empty-card check after
+# the stop timed out and faulted ("GPU memory still in use after stopping").
+# The stack's own Compose containers carry the same label; by now Compose has
+# removed them, so this only catches the leftovers.
+#
 # Helpers the runtime starts without that label (Wolf's WolfPulseAudio) can
 # be listed by exact container name, one per line, in
 # /box/config/kiri/stacks/<stack>/children.names.
@@ -12,6 +20,7 @@ export DOCKER_HOST=${DOCKER_HOST:-unix:///run/kiri/docker.sock}
 stack=${1:?usage: kiri-sched-children <stack>}
 case $stack in */* | .* | '') echo "kiri-sched-children: bad stack name" >&2; exit 2 ;; esac
 ids=$(docker ps -aq --filter "label=dev.kiri.sched.parent=$stack")
+ids="$ids $(docker ps -aq --filter "label=dev.kiri.sched.runtime=$stack")"
 names=${KIRI_STACKS:-/box/config/kiri/stacks}/$stack/children.names
 if [ -r "$names" ]; then
   while IFS= read -r n || [ -n "$n" ]; do
