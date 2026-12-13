@@ -1,0 +1,57 @@
+# hermes-gate role map (/box/runtimes/hermes/config/gate.toml -> /etc/hermes/gate.toml in rt-hermes).
+# Hermes sends "model": "<role name>". Add a role (e.g. box/fast-alt = Qwen 4 on runtime qwen4, :8182) and
+# restart rt-hermes; also list it under providers.box.models in hermes config.yaml.
+listen = "127.0.0.1:8400"
+admin_socket = "/run/kiri-sched/admin.sock"
+by = "hermes"                 # kiri-sched holds show up as admin-socket:hermes
+default_role = "box/fast"
+
+[[role]]
+name = "box/fast"
+description = "Inkling 2 Mini (maya-ik2, one card). Default brain: tool use, coding, agents, quick answers."
+aliases = ["inkling-2-mini", "inkling"]
+runtime = "inkling"
+idle_ok = ["maya-deepseek"]   # the home runtime, when idle and unheld, gives way
+cards = 1
+upstream = "http://127.0.0.1:8180/v1"
+model = "inkling-2-mini"
+hold_minutes = 30
+ready_timeout_secs = 600
+# While DeepSeek holds both cards for box/research, box/fast requests are served by DeepSeek
+# instead of switching back and forth.
+fallback = "box/research"     # only while hermes itself holds DeepSeek
+context_length = 262144
+defaults = { reasoning_effort = "none", temperature = 0.2 }
+
+[[role]]
+name = "box/research"
+description = "DeepSeek V4.1 Flash (Maya-S, BOTH cards). Hard multi-step plans, long web research + cited write-ups. Slow (~25 tok/s), 2-3 min to load."
+aliases = ["deepseek-v4.1-flash", "deepseek"]
+runtime = "maya-deepseek"
+cards = 2
+upstream = "http://127.0.0.1:8080/v1"
+health = "http://127.0.0.1:8080/health"
+model = "deepseek-v4.1-flash"
+hold_minutes = 20
+ready_timeout_secs = 1500
+# Inkling (ours) may be replaced; anything else on the cards makes this role answer "busy".
+idle_ok = []
+linger_secs = 300             # 5 min without a research request -> give the cards back to Inkling
+return_to = "box/fast"
+context_length = 262144
+defaults = { temperature = 0.2 }
+
+[[role]]
+name = "box/character"
+description = "GLM-Steam S24 (Maya, one card). Character, persona, role-play, emotional voice. 32k context."
+aliases = ["glm-steam-s24"]
+runtime = "card-test-a"       # one-card lease; the engine runs as its child container (start_cmd)
+cards = 1
+upstream = "http://127.0.0.1:8085/v1"
+health = "http://127.0.0.1:8085/health"
+model = "glm-steam-s24"
+hold_minutes = 60
+ready_timeout_secs = 1500
+start_cmd = ["/opt/hermes-box/bin/steam-up.sh"]
+context_length = 32768
+defaults = { temperature = 0.8 }

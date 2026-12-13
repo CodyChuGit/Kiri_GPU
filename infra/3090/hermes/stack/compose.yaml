@@ -1,0 +1,44 @@
+# rt-hermes: Hermes Agent (Nous Research) as the box-wide orchestrator. CPU only, always on, loopback only.
+#   hermes-gate  OpenAI-compatible role router (box/fast, box/research, box/character)  http://127.0.0.1:8400/v1
+#   box-mcp      the box's tools over MCP                                               http://127.0.0.1:8410/mcp
+#   Hermes API   OpenAI-compatible agent API (bearer = API_SERVER_KEY in state/.env)    http://127.0.0.1:8642/v1
+#   Webapp       Hermes in the browser (tailscale serve -> https://3090-server.tail15af48.ts.net:9120)
+# State: /box/runtimes/hermes/state (HERMES_HOME). Source: CodyChuGit/Kiri_GPU infra/3090/hermes.
+name: hermes
+services:
+  hermes:
+    image: hermes-runtime:1
+    pull_policy: never
+    container_name: rt-hermes
+    network_mode: host            # Kiri bridge networks have no egress on this box
+    user: "1000:1000"
+    group_add: ["4", "985", "986"]  # adm (journal), kiri-sched (admin socket), kiri (docker socket)
+    restart: always
+    init: true
+    environment:
+      HOME: /state/home
+      HERMES_HOME: /state
+      HERMES_WRITE_SAFE_ROOT: /state
+      DOCKER_HOST: unix:///run/kiri/docker.sock
+      KIRI_SCHED_SOCKET: /run/kiri-sched/admin.sock
+      BREEZE_URL: ""                # set to a GPU breeze-server (e.g. http://127.0.0.1:18190) to skip the CPU build
+      VOICE_THREADS: "24"
+      TZ: America/New_York
+    volumes:
+      - /box/runtimes/hermes/state:/state
+      - /box/runtimes/hermes/config/gate.toml:/etc/hermes/gate.toml:ro
+      - /box/exchange:/box/exchange
+      - /home/rtx3090/llm/ROUTING.md:/routing/ROUTING.md:ro
+      - /models/breeze:/models/breeze:ro
+      - /models/stt:/models/stt:ro
+      - /run/kiri-sched:/run/kiri-sched
+      - /run/kiri/docker.sock:/run/kiri/docker.sock
+      - /var/log/journal:/var/log/journal:ro
+      - /etc/machine-id:/etc/machine-id:ro
+    mem_limit: 8g
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "-m", "3", "http://127.0.0.1:8400/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
