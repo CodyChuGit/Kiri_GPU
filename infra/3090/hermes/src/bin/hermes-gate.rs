@@ -236,11 +236,18 @@ impl App {
                     role.cards,
                     room.usable_cards,
                     room.blockers.join("; "),
-                    if role.cards > 1 { " or carry on with box/fast" } else { "" }
+                    if role.cards > 1 {
+                        " or carry on with box/fast"
+                    } else {
+                        ""
+                    }
                 )));
             }
         }
-        log("use", json!({"role": role.name, "runtime": role.runtime, "state_before": state}));
+        log(
+            "use",
+            json!({"role": role.name, "runtime": role.runtime, "state_before": state}),
+        );
         self.sched
             .use_rt(&role.runtime, role.hold_minutes, &self.cfg.by)
             .await
@@ -286,7 +293,10 @@ impl App {
             .ok()
             .and_then(|u| u.port())
             .unwrap_or(0);
-        log("start_cmd", json!({"role": role.name, "cmd": role.start_cmd, "card": card}));
+        log(
+            "start_cmd",
+            json!({"role": role.name, "cmd": role.start_cmd, "card": card}),
+        );
         let out = tokio::process::Command::new(&role.start_cmd[0])
             .args(&role.start_cmd[1..])
             .env("CARD", card)
@@ -334,7 +344,10 @@ impl App {
                 .await
             {
                 Ok(_) => self.mark_hold(role).await,
-                Err(e) => log("renew_failed", json!({"role": role.name, "error": format!("{e:#}")})),
+                Err(e) => log(
+                    "renew_failed",
+                    json!({"role": role.name, "error": format!("{e:#}")}),
+                ),
             }
         }
     }
@@ -359,13 +372,16 @@ impl App {
                 let u = app.usage.lock().await;
                 if let Some(x) = u.get(&role.name) {
                     let idle = x.inflight.load(Ordering::SeqCst) == 0
-                        && x.last_used.is_none_or(|t| t.elapsed() >= Duration::from_secs(linger));
+                        && x.last_used
+                            .is_none_or(|t| t.elapsed() >= Duration::from_secs(linger));
                     if !idle {
                         return;
                     }
                 }
             }
-            let Some(back) = app.role_named(&back).cloned() else { return };
+            let Some(back) = app.role_named(&back).cloned() else {
+                return;
+            };
             log("return", json!({"from": role.name, "to": back.name}));
             let _s = app.switch.lock().await;
             if let Err(GateError::Busy(m) | GateError::Bad(_, m)) = app.start(&back).await {
@@ -397,7 +413,12 @@ async fn chat_inner(app: &Shared, body: &mut Value) -> Result<Response, GateErro
         .unwrap_or_default();
     let role = app
         .role(&asked)
-        .or_else(|| app.cfg.default_role.as_deref().and_then(|d| app.role_named(d)))
+        .or_else(|| {
+            app.cfg
+                .default_role
+                .as_deref()
+                .and_then(|d| app.role_named(d))
+        })
         .cloned()
         .ok_or_else(|| GateError::Bad(StatusCode::NOT_FOUND, format!("no role {asked}")))?;
     let target = app.ensure(&role).await?;
@@ -416,13 +437,10 @@ async fn chat_inner(app: &Shared, body: &mut Value) -> Result<Response, GateErro
     );
     let guard = app.begin(&target).await;
     let url = format!("{}/chat/completions", target.upstream.trim_end_matches('/'));
-    let resp = app
-        .http
-        .post(&url)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| GateError::Bad(StatusCode::BAD_GATEWAY, format!("{}: {e}", target.name)))?;
+    let resp =
+        app.http.post(&url).json(&body).send().await.map_err(|e| {
+            GateError::Bad(StatusCode::BAD_GATEWAY, format!("{}: {e}", target.name))
+        })?;
     let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
     let ctype = resp
         .headers()
@@ -485,10 +503,9 @@ async fn main() -> Result<()> {
         .nth(1)
         .or_else(|| std::env::var("HERMES_GATE_CONFIG").ok())
         .unwrap_or_else(|| "/etc/hermes/gate.toml".into());
-    let cfg: Config = toml::from_str(
-        &std::fs::read_to_string(&path).with_context(|| format!("read {path}"))?,
-    )
-    .with_context(|| format!("parse {path}"))?;
+    let cfg: Config =
+        toml::from_str(&std::fs::read_to_string(&path).with_context(|| format!("read {path}"))?)
+            .with_context(|| format!("parse {path}"))?;
     let app = Arc::new(App {
         sched: Sched::new(cfg.admin_socket.clone()),
         http: reqwest::Client::builder()
@@ -510,7 +527,10 @@ async fn main() -> Result<()> {
         .route("/health", get(|| async { "ok" }))
         .layer(axum::extract::DefaultBodyLimit::max(64 << 20))
         .with_state(app);
-    log("listen", json!({"addr": cfg.listen, "roles": cfg.roles.iter().map(|r| &r.name).collect::<Vec<_>>()}));
+    log(
+        "listen",
+        json!({"addr": cfg.listen, "roles": cfg.roles.iter().map(|r| &r.name).collect::<Vec<_>>()}),
+    );
     axum::serve(tokio::net::TcpListener::bind(&cfg.listen).await?, router).await?;
     Ok(())
 }

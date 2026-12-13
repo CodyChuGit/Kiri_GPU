@@ -224,7 +224,11 @@ impl BoxMcp {
     /// Resolves a path and refuses anything outside /box/exchange.
     fn exch(&self, p: &str) -> Result<PathBuf> {
         let p = Path::new(p);
-        let full = if p.is_absolute() { p.to_path_buf() } else { self.s.exchange.join(p) };
+        let full = if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            self.s.exchange.join(p)
+        };
         let mut clean = PathBuf::new();
         for c in full.components() {
             match c {
@@ -239,9 +243,17 @@ impl BoxMcp {
         let mut probe = clean.clone();
         while !probe.exists() && probe.pop() {}
         let real = probe.canonicalize().unwrap_or(probe.clone());
-        let root = self.s.exchange.canonicalize().unwrap_or(self.s.exchange.clone());
+        let root = self
+            .s
+            .exchange
+            .canonicalize()
+            .unwrap_or(self.s.exchange.clone());
         if !clean.starts_with(&self.s.exchange) || !real.starts_with(&root) {
-            bail!("{} is outside {}", clean.display(), self.s.exchange.display());
+            bail!(
+                "{} is outside {}",
+                clean.display(),
+                self.s.exchange.display()
+            );
         }
         Ok(clean)
     }
@@ -297,7 +309,10 @@ impl BoxMcp {
         let j = j.clone();
         g.handles.remove(id);
         drop(g);
-        log("job", json!({"id": j.id, "kind": j.kind, "state": j.state, "error": j.error}));
+        log(
+            "job",
+            json!({"id": j.id, "kind": j.kind, "state": j.state, "error": j.error}),
+        );
         self.save(&j).await;
     }
 
@@ -317,7 +332,11 @@ impl BoxMcp {
             let r = fut.await;
             me.finish(&id, r).await;
         });
-        self.jobs.lock().await.handles.insert(job.id.clone(), h.abort_handle());
+        self.jobs
+            .lock()
+            .await
+            .handles
+            .insert(job.id.clone(), h.abort_handle());
         self.wait_job(&job.id, wait).await
     }
 
@@ -371,7 +390,11 @@ impl BoxMcp {
             .collect();
         let mut last = anyhow!("no comfy runtime configured");
         for (rt, url) in one_card {
-            match self.sched.use_rt(rt, self.s.comfy_hold_min, &self.s.by).await {
+            match self
+                .sched
+                .use_rt(rt, self.s.comfy_hold_min, &self.s.by)
+                .await
+            {
                 Ok(_) => {
                     for _ in 0..200 {
                         if self.up(&format!("{url}/system_stats")).await {
@@ -451,7 +474,11 @@ impl BoxMcp {
                             let b = self
                                 .http
                                 .get(format!("{base}/view"))
-                                .query(&[("filename", name), ("subfolder", sub), ("type", "output")])
+                                .query(&[
+                                    ("filename", name),
+                                    ("subfolder", sub),
+                                    ("type", "output"),
+                                ])
                                 .send()
                                 .await?
                                 .bytes()
@@ -481,17 +508,23 @@ impl BoxMcp {
 
     async fn run_speak(&self, job: Job, a: SpeakArgs) -> Result<(Vec<String>, Value)> {
         let out = Path::new(&job.dir).join("speech.wav");
-        let ins = a.instruction.unwrap_or_else(|| "Speak clearly and naturally.".into());
+        let ins = a
+            .instruction
+            .unwrap_or_else(|| "Speak clearly and naturally.".into());
         let seed = a.seed.unwrap_or(42).to_string();
         let t0 = std::time::Instant::now();
         // A GPU Breeze server, if one is up, is much faster; else the CPU build.
-        if let Some(url) = &self.s.breeze_url {
-            if self.up(&format!("{url}/health")).await {
+        if let Some(url) = &self.s.breeze_url
+            && self.up(&format!("{url}/health")).await {
                 let r = self
                     .http
                     .post(format!("{url}/v1/audio/speech"))
                     .timeout(Duration::from_secs(600))
-                    .form(&[("text", a.text.as_str()), ("instruction", ins.as_str()), ("seed", seed.as_str())])
+                    .form(&[
+                        ("text", a.text.as_str()),
+                        ("instruction", ins.as_str()),
+                        ("seed", seed.as_str()),
+                    ])
                     .send()
                     .await?;
                 if r.status().is_success() {
@@ -503,13 +536,24 @@ impl BoxMcp {
                         .unwrap_or(24_000);
                     let pcm = r.bytes().await?;
                     tokio::fs::write(&out, wav_s16(&pcm, sr)).await?;
-                    return Ok((vec![out.to_string_lossy().into()],
-                        json!({"engine": "breeze-tts-2 (gpu server)", "seconds": t0.elapsed().as_secs_f32()})));
+                    return Ok((
+                        vec![out.to_string_lossy().into()],
+                        json!({"engine": "breeze-tts-2 (gpu server)", "seconds": t0.elapsed().as_secs_f32()}),
+                    ));
                 }
             }
-        }
         let o = Command::new(&self.s.breeze_cli)
-            .args([&self.s.breeze_model, "--cpu", "--text", &a.text, "--instruction", &ins, "--seed", &seed, "--output"])
+            .args([
+                &self.s.breeze_model,
+                "--cpu",
+                "--text",
+                &a.text,
+                "--instruction",
+                &ins,
+                "--seed",
+                &seed,
+                "--output",
+            ])
             .arg(&out)
             .env("OMP_NUM_THREADS", &self.s.threads)
             .kill_on_drop(true)
@@ -519,9 +563,11 @@ impl BoxMcp {
         if !o.status.success() || !out.exists() {
             bail!("breeze-cli failed: {}", tail(&o.stderr, 800));
         }
-        Ok((vec![out.to_string_lossy().into()],
+        Ok((
+            vec![out.to_string_lossy().into()],
             json!({"engine": "breeze-tts-2 q4_k (cpu)", "seconds": t0.elapsed().as_secs_f32(),
-                   "log": tail(&o.stdout, 200)})))
+                   "log": tail(&o.stdout, 200)}),
+        ))
     }
 
     async fn run_transcribe(&self, job: Job, a: TranscribeArgs) -> Result<(Vec<String>, Value)> {
@@ -540,23 +586,45 @@ impl BoxMcp {
         }
         let t0 = std::time::Instant::now();
         let mut cmd = Command::new(&self.s.asr_cli);
-        cmd.args(["-m", &self.s.asr_model, "--backend", "cpu", "--threads", &self.s.threads, "-q"]);
+        cmd.args([
+            "-m",
+            &self.s.asr_model,
+            "--backend",
+            "cpu",
+            "--threads",
+            &self.s.threads,
+            "-q",
+        ]);
         if let Some(l) = &a.language {
             cmd.args(["-l", l]);
         }
-        let o = cmd.arg(&wav).kill_on_drop(true).output().await.context("run transcribe-cli")?;
+        let o = cmd
+            .arg(&wav)
+            .kill_on_drop(true)
+            .output()
+            .await
+            .context("run transcribe-cli")?;
         if !o.status.success() {
             bail!("transcribe-cli failed: {}", tail(&o.stderr, 800));
         }
         let raw = String::from_utf8_lossy(&o.stdout).to_string();
         // transcribe-cli prints a report; the transcript is the "text:" line(s).
-        let picked: Vec<&str> = raw.lines().filter_map(|l| l.trim_start().strip_prefix("text: ")).collect();
-        let text = if picked.is_empty() { raw.trim().to_string() } else { picked.join("\n") };
+        let picked: Vec<&str> = raw
+            .lines()
+            .filter_map(|l| l.trim_start().strip_prefix("text: "))
+            .collect();
+        let text = if picked.is_empty() {
+            raw.trim().to_string()
+        } else {
+            picked.join("\n")
+        };
         let txt = Path::new(&job.dir).join("transcript.txt");
         tokio::fs::write(&txt, &text).await?;
         let _ = tokio::fs::remove_file(&wav).await;
-        Ok((vec![txt.to_string_lossy().into()],
-            json!({"text": text, "engine": "qwen3-asr-1.7b q8_0 (cpu)", "seconds": t0.elapsed().as_secs_f32()})))
+        Ok((
+            vec![txt.to_string_lossy().into()],
+            json!({"text": text, "engine": "qwen3-asr-1.7b q8_0 (cpu)", "seconds": t0.elapsed().as_secs_f32()}),
+        ))
     }
 }
 
@@ -611,8 +679,10 @@ async fn sh(cmd: &str, args: &[&str]) -> String {
 #[tool_router]
 impl BoxMcp {
     // gpu
-    #[tool(description = "What the GPUs are doing: kiri-sched status (which runtime holds each of the two RTX 3090 cards, holds and who owns them, every runtime's state). Check this before any GPU work. Rules: one big model at a time; never evict someone else's held work.",
-        annotations(read_only_hint = true))]
+    #[tool(
+        description = "What the GPUs are doing: kiri-sched status (which runtime holds each of the two RTX 3090 cards, holds and who owns them, every runtime's state). Check this before any GPU work. Rules: one big model at a time; never evict someone else's held work.",
+        annotations(read_only_hint = true)
+    )]
     async fn box_status(&self, Parameters(_): Parameters<Empty>) -> String {
         match self.sched.status().await {
             Ok(s) => {
@@ -620,25 +690,45 @@ impl BoxMcp {
                     .filter(|r| r["state"] != "stopped")
                     .map(|r| json!({"name": r["name"], "state": r["state"], "cards": r["cards"], "inflight": r["inflight"]}))
                     .collect();
-                let all: Vec<Value> = s["runtimes"].as_array().into_iter().flatten()
-                    .map(|r| json!(format!("{} ({} card{})", r["name"].as_str().unwrap_or(""), r["needs_cards"], if r["needs_cards"] == 1 {""} else {"s"})))
+                let all: Vec<Value> = s["runtimes"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|r| {
+                        json!(format!(
+                            "{} ({} card{})",
+                            r["name"].as_str().unwrap_or(""),
+                            r["needs_cards"],
+                            if r["needs_cards"] == 1 { "" } else { "s" }
+                        ))
+                    })
                     .collect();
-                ok(json!({"gpus": s["gpus"], "holds": s["holds"], "fault": s["fault"], "active_runtimes": rts,
-                          "all_runtimes": all, "home": s["home"]}))
+                ok(
+                    json!({"gpus": s["gpus"], "holds": s["holds"], "fault": s["fault"], "active_runtimes": rts,
+                          "all_runtimes": all, "home": s["home"]}),
+                )
             }
             Err(e) => err(e),
         }
     }
 
-    #[tool(description = "Hold a kiri-sched GPU runtime for N minutes (starts it if needed, as hermes-tools; never forced). Refused (409) if someone else's hold is in the way: then report busy, do not retry in a loop.")]
+    #[tool(
+        description = "Hold a kiri-sched GPU runtime for N minutes (starts it if needed, as hermes-tools; never forced). Refused (409) if someone else's hold is in the way: then report busy, do not retry in a loop."
+    )]
     async fn gpu_lease(&self, Parameters(a): Parameters<RuntimeArgs>) -> String {
-        match self.sched.hold(&a.runtime, Some(a.minutes.unwrap_or(15)), &self.s.by).await {
+        match self
+            .sched
+            .hold(&a.runtime, Some(a.minutes.unwrap_or(15)), &self.s.by)
+            .await
+        {
             Ok(v) => ok(v),
             Err(e) => err(e),
         }
     }
 
-    #[tool(description = "End hermes-tools' GPU holds (one runtime, or all of them). Never touches anyone else's hold.")]
+    #[tool(
+        description = "End hermes-tools' GPU holds (one runtime, or all of them). Never touches anyone else's hold."
+    )]
     async fn gpu_release(&self, Parameters(a): Parameters<ReleaseArgs>) -> String {
         match self.sched.release(a.runtime.as_deref(), &self.s.by).await {
             Ok(v) => ok(v),
@@ -646,30 +736,48 @@ impl BoxMcp {
         }
     }
 
-    #[tool(description = "Switch to a runtime now and keep it at least N minutes after it is ready (kiri-sched use, as hermes-tools, never forced). Returns at once; use runtime_health or box_status to see when it is ready. Refused if it would replace someone else's hold.")]
+    #[tool(
+        description = "Switch to a runtime now and keep it at least N minutes after it is ready (kiri-sched use, as hermes-tools, never forced). Returns at once; use runtime_health or box_status to see when it is ready. Refused if it would replace someone else's hold."
+    )]
     async fn runtime_use(&self, Parameters(a): Parameters<RuntimeArgs>) -> String {
-        match self.sched.use_rt(&a.runtime, a.minutes.unwrap_or(15), &self.s.by).await {
+        match self
+            .sched
+            .use_rt(&a.runtime, a.minutes.unwrap_or(15), &self.s.by)
+            .await
+        {
             Ok(v) => ok(v),
             Err(e) => err(e),
         }
     }
 
-    #[tool(description = "Let a runtime hermes-tools started go: ends hermes-tools' hold on it so kiri-sched stops it when idle. Does not stop other people's runtimes.")]
+    #[tool(
+        description = "Let a runtime hermes-tools started go: ends hermes-tools' hold on it so kiri-sched stops it when idle. Does not stop other people's runtimes."
+    )]
     async fn runtime_stop(&self, Parameters(a): Parameters<ReleaseArgs>) -> String {
-        let Some(rt) = a.runtime else { return err(anyhow!("runtime is required")) };
+        let Some(rt) = a.runtime else {
+            return err(anyhow!("runtime is required"));
+        };
         match self.sched.release(Some(&rt), &self.s.by).await {
-            Ok(v) => ok(json!({"released": v, "note": "kiri-sched stops it once idle (home_after_idle) or when another runtime needs the card"})),
+            Ok(v) => ok(
+                json!({"released": v, "note": "kiri-sched stops it once idle (home_after_idle) or when another runtime needs the card"}),
+            ),
             Err(e) => err(e),
         }
     }
 
     // jobs
-    #[tool(description = "State of a job (running/done/failed/cancelled) with its output files.", annotations(read_only_hint = true))]
+    #[tool(
+        description = "State of a job (running/done/failed/cancelled) with its output files.",
+        annotations(read_only_hint = true)
+    )]
     async fn job_status(&self, Parameters(a): Parameters<JobArgs>) -> String {
         self.wait_job(&a.id, 0).await
     }
 
-    #[tool(description = "Wait for a job to finish (up to secs, default 120) and return it with its output files.", annotations(read_only_hint = true))]
+    #[tool(
+        description = "Wait for a job to finish (up to secs, default 120) and return it with its output files.",
+        annotations(read_only_hint = true)
+    )]
     async fn job_wait(&self, Parameters(a): Parameters<JobArgs>) -> String {
         self.wait_job(&a.id, a.secs.unwrap_or(120)).await
     }
@@ -700,7 +808,10 @@ impl BoxMcp {
         }
     }
 
-    #[tool(description = "Recent jobs (newest first, this run of box-mcp).", annotations(read_only_hint = true))]
+    #[tool(
+        description = "Recent jobs (newest first, this run of box-mcp).",
+        annotations(read_only_hint = true)
+    )]
     async fn job_list(&self, Parameters(_): Parameters<Empty>) -> String {
         let g = self.jobs.lock().await;
         let mut v: Vec<&Job> = g.jobs.values().collect();
@@ -709,27 +820,45 @@ impl BoxMcp {
     }
 
     // image
-    #[tool(description = "Generate an image with ComfyUI (Krea 2 turbo int8, 8 steps, 1480x992 = 1.4 MP 3:2 by default) on one GPU card through kiri-sched. Returns the job with the PNG path under /box/exchange/hermes/jobs/<id>/ (waits up to wait_secs, default 240). If no card is free it says who is busy instead of evicting.")]
+    #[tool(
+        description = "Generate an image with ComfyUI (Krea 2 turbo int8, 8 steps, 1480x992 = 1.4 MP 3:2 by default) on one GPU card through kiri-sched. Returns the job with the PNG path under /box/exchange/hermes/jobs/<id>/ (waits up to wait_secs, default 240). If no card is free it says who is busy instead of evicting."
+    )]
     async fn image_generate(&self, Parameters(a): Parameters<ImageArgs>) -> String {
         let wait = a.wait_secs.unwrap_or(240);
-        self.spawn_job("image", wait, move |me, job| async move { me.run_image(job, a).await }).await
+        self.spawn_job("image", wait, move |me, job| async move {
+            me.run_image(job, a).await
+        })
+        .await
     }
 
     // voice
-    #[tool(description = "Text to speech with Breeze-TTS-2 (English; a GPU Breeze server if one is up, else the CPU build: ~4-6 s of compute per second of audio, so keep it to a few sentences). Writes speech.wav under /box/exchange/hermes/jobs/<id>/ and returns the job (waits up to wait_secs, default 180).")]
+    #[tool(
+        description = "Text to speech with Breeze-TTS-2 (English; a GPU Breeze server if one is up, else the CPU build: ~4-6 s of compute per second of audio, so keep it to a few sentences). Writes speech.wav under /box/exchange/hermes/jobs/<id>/ and returns the job (waits up to wait_secs, default 180)."
+    )]
     async fn speak(&self, Parameters(a): Parameters<SpeakArgs>) -> String {
         let wait = a.wait_secs.unwrap_or(180);
-        self.spawn_job("speak", wait, move |me, job| async move { me.run_speak(job, a).await }).await
+        self.spawn_job("speak", wait, move |me, job| async move {
+            me.run_speak(job, a).await
+        })
+        .await
     }
 
-    #[tool(description = "Speech to text with Qwen3-ASR-1.7B (CPU) for an audio file under /box/exchange. Returns the text and transcript.txt in the job dir.")]
+    #[tool(
+        description = "Speech to text with Qwen3-ASR-1.7B (CPU) for an audio file under /box/exchange. Returns the text and transcript.txt in the job dir."
+    )]
     async fn transcribe(&self, Parameters(a): Parameters<TranscribeArgs>) -> String {
         let wait = a.wait_secs.unwrap_or(300);
-        self.spawn_job("transcribe", wait, move |me, job| async move { me.run_transcribe(job, a).await }).await
+        self.spawn_job("transcribe", wait, move |me, job| async move {
+            me.run_transcribe(job, a).await
+        })
+        .await
     }
 
     // files
-    #[tool(description = "List a directory under /box/exchange (the box's shared drop folder: research reports, comfyui/out, hermes/jobs, ...).", annotations(read_only_hint = true))]
+    #[tool(
+        description = "List a directory under /box/exchange (the box's shared drop folder: research reports, comfyui/out, hermes/jobs, ...).",
+        annotations(read_only_hint = true)
+    )]
     async fn exchange_ls(&self, Parameters(a): Parameters<PathArgs>) -> String {
         let r: Result<Value> = async {
             let p = self.exch(&a.path)?;
@@ -747,7 +876,10 @@ impl BoxMcp {
         r.map_or_else(err, ok)
     }
 
-    #[tool(description = "Read a text file under /box/exchange (paged by offset/max_bytes).", annotations(read_only_hint = true))]
+    #[tool(
+        description = "Read a text file under /box/exchange (paged by offset/max_bytes).",
+        annotations(read_only_hint = true)
+    )]
     async fn exchange_read(&self, Parameters(a): Parameters<PathArgs>) -> String {
         let r: Result<Value> = async {
             let p = self.exch(&a.path)?;
@@ -769,7 +901,11 @@ impl BoxMcp {
             }
             if a.append.unwrap_or(false) {
                 use tokio::io::AsyncWriteExt;
-                let mut f = tokio::fs::OpenOptions::new().create(true).append(true).open(&p).await?;
+                let mut f = tokio::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&p)
+                    .await?;
                 f.write_all(a.content.as_bytes()).await?;
             } else {
                 tokio::fs::write(&p, &a.content).await?;
@@ -781,9 +917,16 @@ impl BoxMcp {
     }
 
     // ops
-    #[tool(description = "Recent logs of a systemd unit (journalctl) or a Kiri container (docker logs), e.g. kiri-sched, kiri-stack@research, rt-research, rt-hermes.", annotations(read_only_hint = true))]
+    #[tool(
+        description = "Recent logs of a systemd unit (journalctl) or a Kiri container (docker logs), e.g. kiri-sched, kiri-stack@research, rt-research, rt-hermes.",
+        annotations(read_only_hint = true)
+    )]
     async fn logs(&self, Parameters(a): Parameters<LogsArgs>) -> String {
-        if !a.target.chars().all(|c| c.is_ascii_alphanumeric() || "-_.@:".contains(c)) {
+        if !a
+            .target
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_.@:".contains(c))
+        {
             return err(anyhow!("bad target name"));
         }
         let n = a.lines.unwrap_or(80).min(2000).to_string();
@@ -800,23 +943,38 @@ impl BoxMcp {
         ok(json!({"target": a.target, "log": tail(out.as_bytes(), 30_000)}))
     }
 
-    #[tool(description = "Disk usage of the box's filesystems (/, /box, /models, /cache, /box/exchange).", annotations(read_only_hint = true))]
+    #[tool(
+        description = "Disk usage of the box's filesystems (/, /box, /models, /cache, /box/exchange).",
+        annotations(read_only_hint = true)
+    )]
     async fn disk(&self, Parameters(_): Parameters<Empty>) -> String {
         ok(json!({"df": sh("df", &["-h", "-x", "tmpfs", "-x", "overlay", "-x", "devtmpfs"]).await}))
     }
 
-    #[tool(description = "Temperatures (CPU/NVMe/board sensors from /sys) and, if nvidia-smi works here, GPU temperature, power and memory.", annotations(read_only_hint = true))]
+    #[tool(
+        description = "Temperatures (CPU/NVMe/board sensors from /sys) and, if nvidia-smi works here, GPU temperature, power and memory.",
+        annotations(read_only_hint = true)
+    )]
     async fn temps(&self, Parameters(_): Parameters<Empty>) -> String {
         let mut sensors = vec![];
         if let Ok(mut rd) = tokio::fs::read_dir("/sys/class/hwmon").await {
             while let Ok(Some(e)) = rd.next_entry().await {
                 let p = e.path();
-                let name = tokio::fs::read_to_string(p.join("name")).await.unwrap_or_default().trim().to_string();
+                let name = tokio::fs::read_to_string(p.join("name"))
+                    .await
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string();
                 for i in 1..=16 {
-                    if let Ok(t) = tokio::fs::read_to_string(p.join(format!("temp{i}_input"))).await {
-                        let label = tokio::fs::read_to_string(p.join(format!("temp{i}_label"))).await.unwrap_or_else(|_| format!("temp{i}"));
+                    if let Ok(t) = tokio::fs::read_to_string(p.join(format!("temp{i}_input"))).await
+                    {
+                        let label = tokio::fs::read_to_string(p.join(format!("temp{i}_label")))
+                            .await
+                            .unwrap_or_else(|_| format!("temp{i}"));
                         if let Ok(mc) = t.trim().parse::<f64>() {
-                            sensors.push(json!({"chip": name, "label": label.trim(), "c": mc / 1000.0}));
+                            sensors.push(
+                                json!({"chip": name, "label": label.trim(), "c": mc / 1000.0}),
+                            );
                         }
                     }
                 }
@@ -826,7 +984,10 @@ impl BoxMcp {
         ok(json!({"sensors": sensors, "gpu": gpu}))
     }
 
-    #[tool(description = "Health of the box's services: each kiri-sched runtime's state plus whether the always-on endpoints answer (hermes-gate, research MCP, Playwright MCP, SearXNG, Inkling, DeepSeek, ComfyUI).", annotations(read_only_hint = true))]
+    #[tool(
+        description = "Health of the box's services: each kiri-sched runtime's state plus whether the always-on endpoints answer (hermes-gate, research MCP, Playwright MCP, SearXNG, Inkling, DeepSeek, ComfyUI).",
+        annotations(read_only_hint = true)
+    )]
     async fn runtime_health(&self, Parameters(_): Parameters<Empty>) -> String {
         let checks = [
             ("hermes-gate", "http://127.0.0.1:8400/health"),
@@ -844,9 +1005,22 @@ impl BoxMcp {
             v.insert(n.into(), json!(self.up(u).await));
         }
         // Playwright MCP answers 4xx to a bare GET; any HTTP answer means it is up.
-        v.insert("playwright-mcp".into(), json!(self.http.get("http://127.0.0.1:8931/mcp").timeout(Duration::from_secs(3)).send().await.is_ok()));
+        v.insert(
+            "playwright-mcp".into(),
+            json!(
+                self.http
+                    .get("http://127.0.0.1:8931/mcp")
+                    .timeout(Duration::from_secs(3))
+                    .send()
+                    .await
+                    .is_ok()
+            ),
+        );
         let sched = self.sched.status().await.map(|s| {
-            s["runtimes"].as_array().into_iter().flatten()
+            s["runtimes"]
+                .as_array()
+                .into_iter()
+                .flatten()
                 .filter(|r| r["state"] != "stopped")
                 .map(|r| json!({"name": r["name"], "state": r["state"]}))
                 .collect::<Vec<_>>()
@@ -870,7 +1044,9 @@ impl ServerHandler for BoxMcp {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let addr = std::env::args().nth(1).unwrap_or_else(|| env("BOX_MCP_LISTEN", "127.0.0.1:8410"));
+    let addr = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| env("BOX_MCP_LISTEN", "127.0.0.1:8410"));
     let s = Settings::from_env();
     tokio::fs::create_dir_all(&s.jobs_dir).await.ok();
     let server = BoxMcp::new(s);

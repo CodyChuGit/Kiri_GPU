@@ -27,7 +27,9 @@ pub struct Room {
 
 impl Sched {
     pub fn new(socket: impl Into<String>) -> Self {
-        Self { socket: socket.into() }
+        Self {
+            socket: socket.into(),
+        }
     }
 
     async fn call(&self, method: &str, path: &str) -> Result<(u16, Value)> {
@@ -74,7 +76,10 @@ impl Sched {
         };
         let (code, v) = self.call("POST", &q).await?;
         if code != 200 {
-            bail!("kiri-sched refused hold {rt} (HTTP {code}): {}", err_msg(&v));
+            bail!(
+                "kiri-sched refused hold {rt} (HTTP {code}): {}",
+                err_msg(&v)
+            );
         }
         Ok(v)
     }
@@ -200,7 +205,10 @@ fn parse_http(buf: &[u8]) -> Result<(u16, Value)> {
         .nth(1)
         .and_then(|c| c.parse().ok())
         .ok_or_else(|| anyhow!("bad status line: {head}"))?;
-    if head.to_ascii_lowercase().contains("transfer-encoding: chunked") {
+    if head
+        .to_ascii_lowercase()
+        .contains("transfer-encoding: chunked")
+    {
         body = dechunk(&body);
     }
     let v = if body.is_empty() {
@@ -215,9 +223,15 @@ fn parse_http(buf: &[u8]) -> Result<(u16, Value)> {
 fn dechunk(mut b: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     loop {
-        let Some(nl) = b.windows(2).position(|w| w == b"\r\n") else { break };
+        let Some(nl) = b.windows(2).position(|w| w == b"\r\n") else {
+            break;
+        };
         let size = usize::from_str_radix(
-            String::from_utf8_lossy(&b[..nl]).split(';').next().unwrap_or("0").trim(),
+            String::from_utf8_lossy(&b[..nl])
+                .split(';')
+                .next()
+                .unwrap_or("0")
+                .trim(),
             16,
         )
         .unwrap_or(0);
@@ -256,7 +270,10 @@ mod tests {
         assert_eq!(r.blockers.len(), 1);
         let s2 = json!({"gpus":[{"card":0,"runtime":null},{"card":1,"runtime":"maya-deepseek"}],
             "holds":[], "runtimes":[{"name":"maya-deepseek","state":"ready","inflight":0}]});
-        assert_eq!(Sched::room(&s2, &[], &["hermes"], &["maya-deepseek"]).usable_cards, 2);
+        assert_eq!(
+            Sched::room(&s2, &[], &["hermes"], &["maya-deepseek"]).usable_cards,
+            2
+        );
         assert_eq!(Sched::room(&s2, &[], &["hermes"], &[]).usable_cards, 1);
     }
 }
