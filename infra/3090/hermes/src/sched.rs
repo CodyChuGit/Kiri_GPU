@@ -125,6 +125,15 @@ impl Sched {
     /// runtime is idle (no request in flight) with no hold on it and is in `idle_ok`.
     pub fn room(status: &Value, ours: &[&str], our_by: &[&str], idle_ok: &[&str]) -> Room {
         let mut room = Room::default();
+        let until_of = |rt: &str| -> String {
+            status["holds"]
+                .as_array()
+                .and_then(|a| a.iter().find(|h| h["rt"] == rt))
+                .and_then(|h| h["until"].as_i64())
+                .and_then(chrono::DateTime::from_timestamp_millis)
+                .map(|t| format!(" until {} UTC", t.format("%H:%M")))
+                .unwrap_or_default()
+        };
         let holds: Vec<(String, String)> = status["holds"]
             .as_array()
             .map(|a| {
@@ -159,7 +168,8 @@ impl Sched {
             }
             let foreign_hold = holds.iter().find(|(hrt, by)| hrt == rt && !is_our_by(by));
             if let Some((_, by)) = foreign_hold {
-                room.blockers.push(format!("card {idx}: {rt} held by {by}"));
+                room.blockers
+                    .push(format!("card {idx}: {rt} held by {by}{}", until_of(rt)));
                 continue;
             }
             if ours.contains(&rt) {
@@ -169,7 +179,11 @@ impl Sched {
             let r = runtime(rt);
             let inflight = r["inflight"].as_u64().unwrap_or(0);
             let state = r["state"].as_str().unwrap_or("?");
-            if idle_ok.contains(&rt) && inflight == 0 && state == "ready" {
+            // kiri-sched itself hands an idle, unheld runtime's cards to the next caller, so
+            // only work in flight (or a hold, handled above) blocks. `idle_ok` is kept for
+            // runtimes that may also be taken while not "ready" (e.g. stuck starting).
+            let idle = inflight == 0 && (state == "ready" || idle_ok.contains(&rt));
+            if idle {
                 room.usable_cards += 1;
             } else {
                 room.blockers.push(format!(
@@ -274,6 +288,10 @@ mod tests {
             Sched::room(&s2, &[], &["hermes"], &["maya-deepseek"]).usable_cards,
             2
         );
-        assert_eq!(Sched::room(&s2, &[], &["hermes"], &[]).usable_cards, 1);
+        // idle and unheld: kiri-sched would hand its cards over, so it does not block
+        assert_eq!(Sched::room(&s2, &[], &["hermes"], &[]).usable_cards, 2);
+        let s3 = json!({"gpus":[{"card":0,"runtime":"comfyui-1a"},{"card":1,"runtime":null}],
+            "holds":[], "runtimes":[{"name":"comfyui-1a","state":"ready","inflight":1}]});
+        assert_eq!(Sched::room(&s3, &[], &["hermes"], &[]).usable_cards, 1);
     }
 }

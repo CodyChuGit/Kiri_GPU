@@ -101,6 +101,9 @@ pub struct BoxMcp {
     sched: Sched,
     http: reqwest::Client,
     jobs: Arc<Mutex<Jobs>>,
+    /// CPU voice engines load ~2.6 GB each and use every thread they get: one at a time
+    /// (parallel runs only add memory pressure; three at once hit the 8 GB cap).
+    voice: Arc<tokio::sync::Semaphore>,
     tool_router: ToolRouter<Self>,
 }
 
@@ -216,6 +219,7 @@ impl BoxMcp {
                 .build()
                 .expect("http client"),
             jobs: Arc::new(Mutex::new(Jobs::default())),
+            voice: Arc::new(tokio::sync::Semaphore::new(1)),
             s: Arc::new(s),
             tool_router: Self::tool_router(),
         }
@@ -515,33 +519,35 @@ impl BoxMcp {
         let t0 = std::time::Instant::now();
         // A GPU Breeze server, if one is up, is much faster; else the CPU build.
         if let Some(url) = &self.s.breeze_url
-            && self.up(&format!("{url}/health")).await {
-                let r = self
-                    .http
-                    .post(format!("{url}/v1/audio/speech"))
-                    .timeout(Duration::from_secs(600))
-                    .form(&[
-                        ("text", a.text.as_str()),
-                        ("instruction", ins.as_str()),
-                        ("seed", seed.as_str()),
-                    ])
-                    .send()
-                    .await?;
-                if r.status().is_success() {
-                    let sr: u32 = r
-                        .headers()
-                        .get("x-sample-rate")
-                        .and_then(|v| v.to_str().ok())
-                        .and_then(|v| v.parse().ok())
-                        .unwrap_or(24_000);
-                    let pcm = r.bytes().await?;
-                    tokio::fs::write(&out, wav_s16(&pcm, sr)).await?;
-                    return Ok((
-                        vec![out.to_string_lossy().into()],
-                        json!({"engine": "breeze-tts-2 (gpu server)", "seconds": t0.elapsed().as_secs_f32()}),
-                    ));
-                }
+            && self.up(&format!("{url}/health")).await
+        {
+            let r = self
+                .http
+                .post(format!("{url}/v1/audio/speech"))
+                .timeout(Duration::from_secs(600))
+                .form(&[
+                    ("text", a.text.as_str()),
+                    ("instruction", ins.as_str()),
+                    ("seed", seed.as_str()),
+                ])
+                .send()
+                .await?;
+            if r.status().is_success() {
+                let sr: u32 = r
+                    .headers()
+                    .get("x-sample-rate")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(24_000);
+                let pcm = r.bytes().await?;
+                tokio::fs::write(&out, wav_s16(&pcm, sr)).await?;
+                return Ok((
+                    vec![out.to_string_lossy().into()],
+                    json!({"engine": "breeze-tts-2 (gpu server)", "seconds": t0.elapsed().as_secs_f32()}),
+                ));
             }
+        }
+        let _slot = self.voice.acquire().await?;
         let o = Command::new(&self.s.breeze_cli)
             .args([
                 &self.s.breeze_model,
@@ -561,7 +567,12 @@ impl BoxMcp {
             .await
             .context("run breeze-cli")?;
         if !o.status.success() || !out.exists() {
-            bail!("breeze-cli failed: {}", tail(&o.stderr, 800));
+            bail!(
+                "breeze-cli failed ({}): {}{}",
+                o.status,
+                tail(&o.stderr, 600),
+                tail(&o.stdout, 300)
+            );
         }
         Ok((
             vec![out.to_string_lossy().into()],
@@ -598,6 +609,7 @@ impl BoxMcp {
         if let Some(l) = &a.language {
             cmd.args(["-l", l]);
         }
+        let _slot = self.voice.acquire().await?;
         let o = cmd
             .arg(&wav)
             .kill_on_drop(true)
@@ -605,7 +617,11 @@ impl BoxMcp {
             .await
             .context("run transcribe-cli")?;
         if !o.status.success() {
-            bail!("transcribe-cli failed: {}", tail(&o.stderr, 800));
+            bail!(
+                "transcribe-cli failed ({}): {}",
+                o.status,
+                tail(&o.stderr, 800)
+            );
         }
         let raw = String::from_utf8_lossy(&o.stdout).to_string();
         // transcribe-cli prints a report; the transcript is the "text:" line(s).
@@ -665,9 +681,8 @@ async fn sh(cmd: &str, args: &[&str]) -> String {
     match Command::new(cmd).args(args).output().await {
         Ok(o) => {
             let mut s = String::from_utf8_lossy(&o.stdout).to_string();
-            if !o.status.success() {
-                s.push_str(&String::from_utf8_lossy(&o.stderr));
-            }
+            // docker logs replays the container's stderr on stderr; keep both.
+            s.push_str(&String::from_utf8_lossy(&o.stderr));
             s
         }
         Err(e) => format!("({cmd}: {e})"),

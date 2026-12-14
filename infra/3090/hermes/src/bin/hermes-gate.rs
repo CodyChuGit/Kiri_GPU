@@ -45,6 +45,9 @@ struct Config {
     by: String,
     #[serde(default)]
     default_role: Option<String>,
+    /// Answer "GPUs busy" as a normal assistant reply (200) instead of a 503 that clients retry.
+    #[serde(default = "yes")]
+    busy_reply: bool,
     #[serde(rename = "role")]
     roles: Vec<Role>,
 }
@@ -53,6 +56,9 @@ fn d_listen() -> String {
 }
 fn d_socket() -> String {
     "/run/kiri-sched/admin.sock".into()
+}
+fn yes() -> bool {
+    true
 }
 fn d_by() -> String {
     "hermes".into()
@@ -399,10 +405,55 @@ impl Drop for InflightGuard {
 }
 
 async fn chat(State(app): State<Shared>, Json(mut body): Json<Value>) -> Response {
+    let streaming = body["stream"].as_bool().unwrap_or(false);
+    let asked = body["model"].as_str().unwrap_or("").to_string();
     match chat_inner(&app, &mut body).await {
         Ok(r) => r,
+        // Agent clients (Hermes, the OpenAI SDK) retry a 503 for minutes. With busy_reply on,
+        // "busy" comes back at once as the assistant's answer, so a person sees why right away.
+        Err(GateError::Busy(m)) if app.cfg.busy_reply => {
+            log("busy", json!({"message": m, "reply": true}));
+            busy_reply(
+                &asked,
+                &format!("[hermes-gate] GPUs busy, no reply from the model: {m}"),
+                streaming,
+            )
+        }
         Err(e) => e.into_response(),
     }
+}
+
+fn busy_reply(model: &str, text: &str, streaming: bool) -> Response {
+    let id = format!("busy-{}", chrono::Utc::now().timestamp_millis());
+    let created = chrono::Utc::now().timestamp();
+    if streaming {
+        let chunks = [
+            json!({"id": id, "object": "chat.completion.chunk", "created": created, "model": model,
+                   "choices": [{"index": 0, "delta": {"role": "assistant", "content": text}, "finish_reason": null}]}),
+            json!({"id": id, "object": "chat.completion.chunk", "created": created, "model": model,
+                   "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}),
+        ];
+        let mut sse = String::new();
+        for c in chunks {
+            sse.push_str(&format!("data: {c}\n\n"));
+        }
+        sse.push_str("data: [DONE]\n\n");
+        let mut r = Response::new(Body::from(sse));
+        r.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("text/event-stream"),
+        );
+        r.headers_mut()
+            .insert("x-hermes-gate", HeaderValue::from_static("busy"));
+        return r;
+    }
+    let mut r = Json(json!({"id": id, "object": "chat.completion", "created": created, "model": model,
+        "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}}))
+    .into_response();
+    r.headers_mut()
+        .insert("x-hermes-gate", HeaderValue::from_static("busy"));
+    r
 }
 
 async fn chat_inner(app: &Shared, body: &mut Value) -> Result<Response, GateError> {

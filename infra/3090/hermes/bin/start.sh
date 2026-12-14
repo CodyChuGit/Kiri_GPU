@@ -15,7 +15,15 @@ for i in $(seq 60); do curl -sf -m2 127.0.0.1:8410/healthz >/dev/null && curl -s
 
 /opt/hermes/.venv/bin/hermes gateway run --no-supervise &
 GW=$!
-trap 'kill $GATE $MCP $GW 2>/dev/null' TERM INT
+# On stop, let the Hermes gateway finish/park its turns first (a SIGKILL mid-turn leaves the
+# API session "unknown_execution" until /discard), then stop the Rust services.
+stop() {
+  kill -TERM $GW 2>/dev/null
+  for i in $(seq 50); do kill -0 $GW 2>/dev/null || break; sleep 1; done
+  kill $GATE $MCP $GW 2>/dev/null
+  exit 0
+}
+trap stop TERM INT
 wait -n $GATE $MCP $GW
 echo "rt-hermes: a child exited ($?); stopping" >&2
 kill $GATE $MCP $GW 2>/dev/null

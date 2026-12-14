@@ -36,6 +36,7 @@ services:
       - /var/log/journal:/var/log/journal:ro
       - /etc/machine-id:/etc/machine-id:ro
     mem_limit: 8g
+    stop_grace_period: 60s        # start.sh gives the gateway 50 s to park running turns
     healthcheck:
       test: ["CMD", "curl", "-sf", "-m", "3", "http://127.0.0.1:8400/health"]
       interval: 30s

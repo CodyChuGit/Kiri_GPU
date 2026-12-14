@@ -5,6 +5,7 @@ listen = "127.0.0.1:8400"
 admin_socket = "/run/kiri-sched/admin.sock"
 by = "hermes"                 # kiri-sched holds show up as admin-socket:hermes
 default_role = "box/fast"
+busy_reply = true             # "GPUs busy" comes back at once as the reply (a 503 makes Hermes retry for ~6 min)
 
 [[role]]
 name = "box/fast"
