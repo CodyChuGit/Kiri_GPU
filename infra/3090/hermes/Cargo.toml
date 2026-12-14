@@ -1,0 +1,35 @@
+[package]
+name = "hermes-box"
+version = "0.1.0"
+edition = "2024"
+description = "rt-hermes glue for the 3090 box: hermes-gate (role router in front of the local LLMs) and box-mcp (the box's tools over MCP)"
+license = "MIT"
+
+[[bin]]
+name = "hermes-gate"
+path = "src/bin/hermes-gate.rs"
+
+[[bin]]
+name = "box-mcp"
+path = "src/bin/box-mcp.rs"
+
+[dependencies]
+anyhow = "1"
+axum = "0.8.9"
+bytes = "1"
+chrono = { version = "0.4", features = ["serde"] }
+futures = "0.3"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "stream", "http2", "query", "form"] }
+rmcp = { version = "3.12", features = ["server", "transport-streamable-http-server", "macros"] }
+schemars = "1.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1.54", features = ["full"] }
+toml = "0.9"
+
+# Not part of Kiri's workspace: built on its own (see image/Dockerfile).
+[workspace]
+
+[profile.release]
+opt-level = 3
+strip = true

@@ -1,0 +1,67 @@
+# Hermes config for rt-hermes (HERMES_HOME=/state = /box/runtimes/hermes/state on the host).
+# install.sh copies this to /state/config.yaml only if none exists; edit the live one there.
+# Brains: everything goes through hermes-gate (127.0.0.1:8400), which picks the engine per role
+# and talks to kiri-sched. box/fast = Inkling (default), box/research = DeepSeek (both cards),
+# box/character = GLM-Steam.
+_config_version: 58
+model:
+  provider: "custom:box"
+  default: box/fast
+  context_length: 131072
+providers:
+  box:
+    api: http://127.0.0.1:8400/v1
+    api_key: box-local-no-auth
+    transport: chat_completions
+    default_model: box/fast
+    models:
+      box/fast: {context_length: 131072}
+      box/research: {context_length: 131072}
+      box/character: {context_length: 32768}
+model_aliases:
+  fast: {model: box/fast, provider: "custom:box"}
+  research: {model: box/research, provider: "custom:box"}
+  deepseek: {model: box/research, provider: "custom:box"}
+  character: {model: box/character, provider: "custom:box"}
+
+# Subagents think on DeepSeek: delegate hard multi-step plans and long research to them.
+delegation:
+  provider: "custom:box"
+  model: box/research
+  subagent_auto_approve: true
+
+cron:
+  model: box/fast
+  model_provider: "custom:box"
+
+mcp_servers:
+  box:
+    url: http://127.0.0.1:8410/mcp
+    timeout: 900
+  research:
+    url: http://127.0.0.1:8790/mcp
+    timeout: 600
+  playwright:
+    url: http://127.0.0.1:8931/mcp
+    timeout: 300
+
+terminal:
+  backend: local
+  cwd: /state/work
+
+# Cody: no hardening yet (Tailscale-only). No approval prompts.
+approvals:
+  mode: "off"
+  unattended_mode: approve
+  cron_mode: approve
+  single_query_mode: approve
+
+webapp:
+  enabled: true
+  host: 127.0.0.1
+  port: 9120
+  public_url: https://3090-server.tail15af48.ts.net:9120
+dashboard:
+  basic_auth:
+    username: cody
+    password: __WEBAPP_PASSWORD__
